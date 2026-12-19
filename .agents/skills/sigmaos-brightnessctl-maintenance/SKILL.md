@@ -1,6 +1,6 @@
 ---
 name: sigmaos-brightnessctl-maintenance
-description: Maintain SigmaOS-brightnessctl (sigmaos): Backlight control — brightnessctl wrapper + sysfs fallback.
+description: "Maintain SigmaOS-brightnessctl (sigmaos): Backlight control — brightnessctl wrapper + sysfs fallback."
 ---
 
 # SigmaOS-brightnessctl Maintenance & Parity Skill
