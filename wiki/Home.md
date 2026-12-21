@@ -4,7 +4,7 @@ Backlight control — brightnessctl wrapper + sysfs fallback.
 
 ## Overview
 
-`SigmaOS-brightnessctl` is a SigmaOS component repository. It follows the fleet-wide
+`SigmaOS-brightnessctl` — Backlight control — brightnessctl wrapper + sysfs fallback. It follows the fleet-wide
 engineering principles: single responsibility, fail-fast errors, secure
 defaults, tested code, and SigmaOS identity only.
 
