@@ -1,12 +1,11 @@
 # Changelog
 
-All notable changes to `SigmaOS-brightnessctl` are documented in this file.
-
-The format is based on Keep a Changelog, and this project adheres to
-Semantic Versioning for its component contract.
-
-## [Unreleased]
+## Unreleased
 
 ### Added
 
-- Initial SigmaOS component implementation: Backlight control — brightnessctl wrapper + sysfs fallback.
+- initial brightnessctl component (2026-12-06, `407b14e`)
+
+### Changed
+
+- tools-sigmaos.sh: replace stub with working interconnect tool (2026-12-08, `6711b44`)
