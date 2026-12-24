@@ -1,6 +1,6 @@
 ---
 name: sigmaos-debian-mint-parity
-description: Debian trixie and Linux Mint parity rules for SigmaOS-brightnessctl (sigmaos, Rust).
+description: Debian trixie and Linux Mint parity rules for SigmaOS-brightnessctl (sigmaos, Shell).
 ---
 
 # SigmaOS-brightnessctl — Debian & Linux Mint Parity Skill
