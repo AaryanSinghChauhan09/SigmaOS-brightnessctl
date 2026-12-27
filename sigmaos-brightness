@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # sigmaos-brightness — display backlight control for SigmaOS.
-# Wraps brightnessctl(1) with device listing and percent display.
+# Pure sysfs implementation: reads/writes /sys/class/backlight/<dev>/
+# {brightness,max_brightness,actual_brightness,bl_power} directly —
+# no brightnessctl dependency.
 # Complements sigmaos-display (monitors) with backlight-specific control.
 # Inspired by brightnessctl(1), GNOME Settings slider, and TLP.
 #
@@ -12,11 +14,10 @@
 #   -h, --help                      Show this help
 #
 # Env: SIGMAOS_BACKLIGHT_DEVICE — pick a specific device (see `list`).
-# Exit code: 0 ok, 1 usage, 2 brightnessctl/sysfs missing.
+# Exit code: 0 ok, 1 usage, 2 sysfs missing / not writable.
 
 set -u
 PROG="sigmaos-brightness"
-BC="${SIGMAOS_BRIGHTNESSCTL:-brightnessctl}"
 SYSFS="${SIGMAOS_BACKLIGHT_SYSFS:-/sys/class/backlight}"
 DEVICE="${SIGMAOS_BACKLIGHT_DEVICE:-}"
 
@@ -26,69 +27,126 @@ Usage: $PROG [command] [arg]
 
   (none)          Show current brightness %
   list            All backlight devices and levels
-  set LEVEL       Set 0-100% or +N/-N delta (default device)
+  set LEVEL       Set 0-100% / N% / +N-N delta / raw (>100)
   max             Set to maximum
   -h, --help      Show this help
+
+Reads/writes $SYSFS/<dev>/. SIGMAOS_BACKLIGHT_DEVICE picks a device.
+Mutating commands need write permission on the sysfs node.
 EOF
 }
 
-dev_args() {
-    if [[ -n "$DEVICE" ]]; then printf '%s\0' -d "$DEVICE"; fi
+devs() { # device names, sorted
+    local d b
+    for d in "$SYSFS"/*/; do
+        [[ -r "$d/brightness" && -r "$d/max_brightness" ]] || continue
+        b=$(basename "$d")
+        printf '%s\n' "$b"
+    done | sort
 }
 
-have_bc() { command -v "$BC" >/dev/null 2>&1; }
-have_sysfs() { compgen -G "$SYSFS/*/brightness" >/dev/null; }
+pick_dev() { # selected device dir; fails if none/unknown
+    if [[ -n "$DEVICE" ]]; then
+        [[ -d "$SYSFS/$DEVICE" ]] || { echo "$PROG: no such backlight device: $DEVICE" >&2; return 2; }
+        printf '%s' "$SYSFS/$DEVICE"
+        return 0
+    fi
+    local first; first=$(devs | head -1)
+    [[ -n "$first" ]] || { echo "$PROG: no backlight devices under $SYSFS" >&2; return 2; }
+    printf '%s' "$SYSFS/$first"
+}
+
+pct() { # dir -> percent string
+    awk -v c="$(cat "$1/brightness" 2>/dev/null || echo 0)" \
+        -v m="$(cat "$1/max_brightness" 2>/dev/null || echo 0)" \
+        'BEGIN{if(m<=0){print "?"}else{printf "%.0f", c/m*100}}'
+}
 
 cmd_current() {
-    if have_bc; then
-        mapfile -d '' -t a < <(dev_args)
-        local cur
-        cur=$("$BC" "${a[@]}" -m 2>/dev/null | head -1)
-        echo "Brightness: ${cur:-unknown}"
-        "$BC" "${a[@]}" 2>/dev/null | head -3
-    elif have_sysfs; then
-        for d in "$SYSFS"/*/; do
-            local n cur max
-            n=$(basename "$d")
-            cur=$(cat "$d/brightness" 2>/dev/null || echo 0)
-            max=$(cat "$d/max_brightness" 2>/dev/null || echo 1)
-            awk -v n="$n" -v c="$cur" -v m="$max" 'BEGIN{printf "%-24s %5.1f%%\n", n, (m>0)?c/m*100:0}'
-        done
-    else
-        echo "$PROG: no backlight control found ($SYSFS empty, brightnessctl missing)" >&2; return 2
-    fi
+    compgen -G "$SYSFS/*/brightness" >/dev/null || {
+        echo "$PROG: no backlight devices under $SYSFS" >&2; return 2; }
+    local d n cur max p act power
+    for d in "$SYSFS"/*/; do
+        [[ -d "$d" ]] || continue
+        n=$(basename "$d")
+        cur=$(cat "$d/brightness" 2>/dev/null || echo 0)
+        max=$(cat "$d/max_brightness" 2>/dev/null || echo 0)
+        p=$(pct "$d")
+        act=$(cat "$d/actual_brightness" 2>/dev/null || echo "$cur")
+        power=$(cat "$d/bl_power" 2>/dev/null || echo "?")
+        awk -v n="$n" -v c="$cur" -v m="$max" -v p="$p" -v a="$act" -v pw="$power" \
+            'BEGIN{printf "%-28s %6d/%-6d %5s%%  actual=%-6d bl_power=%s\n", n, c, m, p, a, pw}'
+    done
 }
 
 cmd_list() {
-    if have_sysfs; then
-        printf '%-24s %10s %10s %8s\n' DEVICE BRIGHTNESS MAX PERCENT
-        for d in "$SYSFS"/*/; do
-            local n cur max
-            n=$(basename "$d")
-            cur=$(cat "$d/brightness" 2>/dev/null || echo 0)
-            max=$(cat "$d/max_brightness" 2>/dev/null || echo 1)
-            awk -v n="$n" -v c="$cur" -v m="$max" 'BEGIN{printf "%-24s %10d %10d %7.1f%%\n", n, c, m, (m>0)?c/m*100:0}'
-        done
-    else
-        cmd_current
-    fi
+    compgen -G "$SYSFS/*/brightness" >/dev/null || {
+        echo "$PROG: no backlight devices under $SYSFS" >&2; return 2; }
+    printf '%-28s %10s %10s %8s %s\n' DEVICE BRIGHTNESS MAX PERCENT ACTUAL
+    local d n cur max
+    for d in "$SYSFS"/*/; do
+        [[ -d "$d" ]] || continue
+        n=$(basename "$d")
+        cur=$(cat "$d/brightness" 2>/dev/null || echo 0)
+        max=$(cat "$d/max_brightness" 2>/dev/null || echo 0)
+        awk -v n="$n" -v c="$cur" -v m="$max" \
+            -v a="$(cat "$d/actual_brightness" 2>/dev/null || echo "$cur")" \
+            'BEGIN{printf "%-28s %10d %10d %7.1f%% %s\n", n, c, m, (m>0)?c/m*100:0, a}'
+    done
 }
 
-bc_wrap() {
-    mapfile -d '' -t a < <(dev_args)
-    "$BC" "${a[@]}" "$@"
+write_level() { # dir value -> write or fail
+    local d="$1" v="$2"
+    [[ -w "$d/brightness" ]] || {
+        echo "$PROG: $d/brightness not writable (need root or video group)" >&2; return 2; }
+    printf '%s' "$v" > "$d/brightness" || {
+        echo "$PROG: write failed (kernel rejected value $v)" >&2; return 2; }
+}
+
+resolve_level() { # dir spec -> absolute brightness value on stdout
+    local d="$1" spec="$2" cur max
+    cur=$(cat "$d/brightness" 2>/dev/null || echo 0)
+    max=$(cat "$d/max_brightness" 2>/dev/null || echo 0)
+    [[ "$max" =~ ^[0-9]+$ && "$max" -gt 0 ]] || { echo "$PROG: bad max_brightness" >&2; return 2; }
+    # Semantics: +N/-N = percent delta; N% = percent; bare N<=100 =
+    # percent; bare N>100 = raw absolute value.
+    case "$spec" in
+        +*|-*)
+            local p=${spec#[+-]}
+            [[ "$p" =~ ^[0-9]+$ ]] || { echo "$PROG: bad delta '$spec'" >&2; return 1; }
+            awk -v c="$cur" -v m="$max" -v p="$p" -v s="${spec:0:1}"                 'BEGIN{v=int(c/m*100)+(s=="+"?p:-p); if(v<0)v=0; if(v>100)v=100; printf "%d", int(v*m/100+0.5)}' ;;
+        *%)
+            local p=${spec%\%}
+            [[ "$p" =~ ^[0-9]+$ ]] || { echo "$PROG: bad level '$spec'" >&2; return 1; }
+            [[ "$p" -gt 100 ]] && { echo "$PROG: level >100%: $spec" >&2; return 1; }
+            awk -v m="$max" -v p="$p" 'BEGIN{printf "%d", int(p*m/100+0.5)}' ;;
+        *[!0-9]*|"")
+            echo "$PROG: bad level '$spec' (use 0-100, N%, +N/-N)" >&2; return 1 ;;
+        *)
+            if [[ "$spec" -le 100 ]]; then
+                awk -v m="$max" -v p="$spec" 'BEGIN{printf "%d", int(p*m/100+0.5)}'
+            elif [[ "$spec" -le "$max" ]]; then
+                printf '%s' "$spec"
+            else
+                echo "$PROG: level $spec exceeds max $max" >&2; return 1
+            fi ;;
+    esac
 }
 
 cmd_set() {
-    local lvl="${1:-}"
-    [[ -n "$lvl" ]] || { echo "Usage: $PROG set LEVEL (0-100 or +N/-N)" >&2; return 1; }
-    have_bc || { echo "$PROG: brightnessctl not installed" >&2; return 2; }
-    bc_wrap set "$lvl" && echo "brightness set: $lvl"
+    local spec="${1:-}"
+    [[ -n "$spec" ]] || { echo "Usage: $PROG set LEVEL (0-100, N%, +N/-N, or raw >100)" >&2; return 1; }
+    local d; d=$(pick_dev) || return 2
+    local v; v=$(resolve_level "$d" "$spec") || return $?
+    write_level "$d" "$v" || return 2
+    echo "$(basename "$d"): $(pct "$d")% ($v/$(cat "$d/max_brightness"))"
 }
 
 cmd_max() {
-    have_bc || { echo "$PROG: brightnessctl not installed" >&2; return 2; }
-    bc_wrap set 100 && echo "brightness: max"
+    local d; d=$(pick_dev) || return 2
+    local m; m=$(cat "$d/max_brightness" 2>/dev/null || echo 0)
+    write_level "$d" "$m" || return 2
+    echo "$(basename "$d"): max ($m)"
 }
 
 case "${1:-current}" in
