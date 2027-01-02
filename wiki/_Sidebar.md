@@ -2,6 +2,7 @@
 
 - [Home](Home.md)
 - [brightnessctl_Wiki](brightnessctl_Wiki.md) — SigmaOS-brightnessctl Component Wiki
+- [Development-Plan](Development-Plan.md) — SigmaOS-brightnessctl — Development Plan
 
 ## Fleet
 
