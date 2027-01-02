@@ -1,0 +1,1 @@
+**SigmaOS-brightnessctl** · [Repository](https://github.com/AaryanSinghChauhan09/SigmaOS-brightnessctl) · [Issues](https://github.com/AaryanSinghChauhan09/SigmaOS-brightnessctl/issues) · [SigmaOS Wiki](https://github.com/AaryanSinghChauhan09/SigmaOS/wiki)
